@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Waveshare UPS HAT (B) Remote",
+        "description": "Device id must match the Pi agent. Shop Box publishes to ups-hat-b/shop-box/state.",
+        "data": {
+          "name": "Display name",
+          "device_id": "Device id",
+          "state_topic": "State topic"
+        }
+      }
+    },
+    "error": {
+      "invalid_device": "Device id cannot be empty or contain a slash."
+    },
+    "abort": {
+      "already_configured": "This remote UPS is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "system_state": {
+        "name": "System state",
+        "state": {
+          "ok": "OK",
+          "recharging": "Recharging",
+          "on_battery": "On Battery",
+          "low_battery": "Low Battery"
+        }
+      }
+    }
+  }
+}
