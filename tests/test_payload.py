@@ -207,3 +207,102 @@ def test_integration_drops_e_only_entities():
         "ac_adapter",
     ):
         assert forbidden not in text
+
+
+# --- on_battery debounce (SystemStateTracker) -------------------------------
+
+
+def _snap(current, percent=99, charging=False):
+    return {"battery_current": current, "battery_percent": percent, "is_charging": charging}
+
+
+def _run(tracker, currents, percent=99):
+    return [tracker.update(_snap(c, percent)) for c in currents]
+
+
+def test_tracker_ignores_trickle_noise_on_full_pack():
+    tracker = payload.SystemStateTracker()
+    noise = [-0.0006, 0.0, -0.0328, 0.0048, -0.0259, -0.0183, 0.0025, -0.0049] * 5
+    assert set(_run(tracker, noise)) == {"ok"}
+
+
+def test_tracker_ignores_load_sharing_below_enter_threshold():
+    # 0.10 to 0.14 A for 14 samples was seen on mains during a CPU stress test.
+    tracker = payload.SystemStateTracker()
+    assert set(_run(tracker, [-0.12, -0.13, -0.11] * 5)) == {"ok"}
+
+
+def test_tracker_enters_on_battery_after_three_samples():
+    tracker = payload.SystemStateTracker()
+    assert _run(tracker, [-0.45, -0.46, -0.47, -0.45]) == ["ok", "ok", "on_battery", "on_battery"]
+
+
+def test_tracker_enter_run_must_be_consecutive():
+    tracker = payload.SystemStateTracker()
+    assert set(_run(tracker, [-0.5, -0.5, 0.0, -0.5, -0.5, 0.0, -0.5])) == {"ok"}
+
+
+def test_tracker_hysteresis_on_exit():
+    tracker = payload.SystemStateTracker()
+    _run(tracker, [-0.5, -0.5, -0.5])
+    # Discharge between the exit and enter thresholds keeps the latch.
+    assert _run(tracker, [-0.15, -0.12, -0.5]) == ["on_battery"] * 3
+    # One quiet sample is not enough, two are.
+    assert _run(tracker, [-0.05, -0.3, 0.0, 0.0]) == ["on_battery"] * 3 + ["ok"]
+
+
+def test_tracker_low_battery_while_latched():
+    tracker = payload.SystemStateTracker()
+    assert _run(tracker, [-0.6, -0.6, -0.6, -0.6], percent=18)[-1] == "low_battery"
+    assert tracker.update(_snap(-0.6, percent=60)) == "on_battery"
+
+
+def test_tracker_recharging_and_ok_match_system_state():
+    tracker = payload.SystemStateTracker()
+    assert tracker.update(_snap(0.8, 80, True)) == "recharging"
+    assert tracker.update(_snap(0.0, 80, True)) == "recharging"
+    # Noise-level negative current while the agent still says charging stays recharging.
+    assert tracker.update(_snap(-0.01, 80, True)) == "recharging"
+    assert tracker.update(_snap(0.1, 95, True)) == "ok"
+    assert tracker.update(_snap(0.0, 100, False)) == "ok"
+
+
+def test_tracker_missing_current_does_not_latch_or_clear():
+    tracker = payload.SystemStateTracker()
+    _run(tracker, [-0.5, -0.5, -0.5])
+    assert tracker.update({"battery_percent": 90}) == "on_battery"
+    assert tracker.update({"battery_percent": 90}) == "on_battery"
+    assert payload.SystemStateTracker().update({"battery_percent": 90}) == "ok"
+
+
+def test_tracker_reset_clears_latch():
+    tracker = payload.SystemStateTracker()
+    _run(tracker, [-0.5, -0.5, -0.5])
+    tracker.reset()
+    assert tracker.update(_snap(0.0)) == "ok"
+    assert tracker.update(_snap(-0.5)) == "ok"
+
+
+def test_reported_system_state_prefers_tracker_value():
+    assert payload.reported_system_state({"system_state": "on_battery", "battery_current": 1}) == "on_battery"
+    assert payload.reported_system_state({"battery_current": -1, "battery_percent": 50}) == "on_battery"
+    assert payload.reported_system_state({"system_state": "bogus", "battery_current": 0}) == "ok"
+
+
+def test_recorded_shop_box_flap_does_not_flap():
+    """21 h of real Shop Box data on mains: the shipped logic flips to
+    on_battery 211 times, the tracker never does."""
+    fixture = json.loads(
+        (Path(__file__).parent / "data" / "shop_box_flap_20261206.json").read_text()
+    )
+    currents = fixture["currents"]
+    percent = fixture["battery_percent"]
+
+    def flips(states):
+        return sum(1 for a, b in zip(states, states[1:]) if a != "on_battery" and b == "on_battery")
+
+    old = [payload.system_state(_snap(c, percent)) for c in currents]
+    assert flips(old) >= 200
+    new = _run(payload.SystemStateTracker(), currents, percent)
+    assert flips(new) == 0
+    assert "on_battery" not in new

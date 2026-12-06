@@ -106,14 +106,16 @@ There are no cell, AC adapter, remaining-capacity, runtime, time-to-full, or pow
 
 ### System state
 
-Checked in this order:
+The HAT (B) has no AC adapter sensor, so mains loss is inferred from pack current alone. A full pack on mains idles within about 0.02 A of zero with the sign flipping, and under CPU load the HAT shares the load with the pack (0.10 to 0.14 A seen on mains). `on_battery` is therefore debounced:
 
 | State | When |
 | --- | --- |
-| `low_battery` | Current is negative and battery percent is below 20 |
-| `on_battery` | Current is negative |
-| `recharging` | Charging (`is_charging` or positive current) and battery percent is below 95 |
+| `low_battery` | On battery (below) and battery percent is below 20 |
+| `on_battery` | Entered after 3 consecutive snapshots discharging at 0.20 A or more (about 45 s at the default 15 s publish). Left after 2 consecutive snapshots discharging below 0.10 A. Between the two thresholds it holds its state |
+| `recharging` | Not on battery, charging (`is_charging` or positive current), and battery percent is below 95 |
 | `ok` | Anything else, including a battery at 95% or above that is still accepting current, and a resting pack (zero current, not charging) |
+
+The thresholds are `DISCHARGE_ENTER_A`, `DISCHARGE_ENTER_SAMPLES`, `DISCHARGE_EXIT_A` and `DISCHARGE_EXIT_SAMPLES` in `payload.py`. The tracker resets when the agent goes offline. A snapshot with no current neither confirms nor clears a discharge.
 
 A missing `battery_percent` is treated as 100 for this derivation, so a discharge with no percent reports `on_battery` rather than `low_battery`.
 

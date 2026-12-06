@@ -31,7 +31,7 @@ from .payload import (
     charge_current_a,
     discharge_current_a,
     power_w,
-    system_state,
+    reported_system_state,
 )
 
 
@@ -47,7 +47,7 @@ SENSORS: tuple[WaveshareSensorEntityDescription, ...] = (
         translation_key="system_state",
         device_class=SensorDeviceClass.ENUM,
         options=list(SYSTEM_STATE_OPTIONS),
-        value_fn=system_state,
+        value_fn=reported_system_state,
     ),
     WaveshareSensorEntityDescription(
         key="battery_percent",

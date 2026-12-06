@@ -13,6 +13,16 @@ STALE_SECONDS = 90
 LOW_BATTERY_PERCENTAGE = 20
 RECHARGE_THRESHOLD = 95
 
+# on_battery debounce. The HAT (B) has no AC-adapter sensor, so mains loss is
+# inferred from pack current only. On a full pack the current idles within
+# +-0.02 A, and under CPU load the HAT briefly shares the load with the pack
+# (0.10 to 0.14 A seen on AC). A real outage moves the whole Pi load through
+# the pack, which is several times larger.
+DISCHARGE_ENTER_A = 0.20      # discharge at or above this counts toward on_battery
+DISCHARGE_ENTER_SAMPLES = 3   # consecutive samples needed (3 x 15 s publish)
+DISCHARGE_EXIT_A = 0.10       # discharge below this counts toward leaving on_battery
+DISCHARGE_EXIT_SAMPLES = 2    # consecutive samples needed to leave
+
 SYSTEM_STATE_OPTIONS = ("ok", "recharging", "on_battery", "low_battery")
 
 
@@ -58,6 +68,70 @@ def system_state(data: dict[str, Any]) -> str:
     if is_charging(data) and percent < RECHARGE_THRESHOLD:
         return "recharging"
     return "ok"
+
+
+class SystemStateTracker:
+    """Debounced system state for a stream of snapshots (one update per message).
+
+    system_state() classifies one snapshot and flips on any negative current,
+    which is noise on a full pack. This keeps a latch with a deadband and
+    hysteresis: it enters on_battery after DISCHARGE_ENTER_SAMPLES consecutive
+    samples discharging at DISCHARGE_ENTER_A or more, and leaves after
+    DISCHARGE_EXIT_SAMPLES consecutive samples discharging below
+    DISCHARGE_EXIT_A. Percent picks on_battery or low_battery while latched.
+    Otherwise it is recharging or ok, same rules as system_state().
+    """
+
+    def __init__(
+        self,
+        enter_a: float = DISCHARGE_ENTER_A,
+        enter_samples: int = DISCHARGE_ENTER_SAMPLES,
+        exit_a: float = DISCHARGE_EXIT_A,
+        exit_samples: int = DISCHARGE_EXIT_SAMPLES,
+    ) -> None:
+        self.enter_a = enter_a
+        self.enter_samples = max(1, enter_samples)
+        self.exit_a = exit_a
+        self.exit_samples = max(1, exit_samples)
+        self.reset()
+
+    def reset(self) -> None:
+        self._on_battery = False
+        self._enter_run = 0
+        self._exit_run = 0
+
+    def update(self, data: dict[str, Any]) -> str:
+        discharge = discharge_current_a(data)
+        if discharge is None:
+            # No current in this snapshot: neither confirms nor clears a discharge.
+            self._enter_run = 0
+            self._exit_run = 0
+        else:
+            self._enter_run = self._enter_run + 1 if discharge >= self.enter_a else 0
+            self._exit_run = self._exit_run + 1 if discharge < self.exit_a else 0
+            if not self._on_battery and self._enter_run >= self.enter_samples:
+                self._on_battery = True
+                self._exit_run = 0
+            elif self._on_battery and self._exit_run >= self.exit_samples:
+                self._on_battery = False
+                self._enter_run = 0
+        percent = _percent(data)
+        if self._on_battery:
+            return "low_battery" if percent < LOW_BATTERY_PERCENTAGE else "on_battery"
+        current = _number(data.get("battery_current"))
+        charging = data.get("is_charging") is True or (current is not None and current > 0)
+        if charging and percent < RECHARGE_THRESHOLD:
+            return "recharging"
+        return "ok"
+
+
+def reported_system_state(data: dict[str, Any]) -> str:
+    """System state entity value: the tracker's debounced state when the
+    coordinator stored one, else the instantaneous derivation."""
+    state = data.get("system_state")
+    if state in SYSTEM_STATE_OPTIONS:
+        return state
+    return system_state(data)
 
 
 def is_discharging(data: dict[str, Any]) -> bool:
