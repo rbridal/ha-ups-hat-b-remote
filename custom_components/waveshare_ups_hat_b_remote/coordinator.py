@@ -15,6 +15,7 @@ from .const import CONF_STATE_TOPIC, DOMAIN
 from .payload import (
     availability_is_online,
     availability_topic,
+    SystemStateTracker,
     parse_state_payload,
     snapshot_is_stale,
 )
@@ -39,6 +40,7 @@ class RemoteUpsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsubs: list[Any] = []
         self._last = 0.0
         self._online = False
+        self._tracker = SystemStateTracker()
 
     async def async_start(self) -> None:
         self._unsubs.append(
@@ -61,12 +63,15 @@ class RemoteUpsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._last = time.monotonic()
         self._online = True
+        # One tracker update per message, so entity reads cannot advance it.
+        payload["system_state"] = self._tracker.update(payload)
         self.async_set_updated_data(payload)
 
     @callback
     def _on_avail(self, msg) -> None:
         self._online = availability_is_online(msg.payload)
         if not self._online:
+            self._tracker.reset()
             self.async_set_update_error(UpdateFailed("agent offline"))
 
     async def _async_update_data(self) -> dict[str, Any]:
