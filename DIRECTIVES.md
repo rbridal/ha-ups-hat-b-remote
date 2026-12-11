@@ -3,7 +3,8 @@
 Home Assistant integration that displays Waveshare UPS HAT (B) data published by the remote Pi agent.
 
 ## Ownership
-- **Masta-Rob** owns this home project DIRECTIVES.md. Flag Rob only for policy changes.
+- **Computa-Rob** owns this host UPS integration. Masta-Rob only routes. Flag Rob only for policy changes.
+- Before working on this project, read this file. Conflict = STOP and ask Rob. Safety always wins.
 
 ## Safety (always wins)
 - Low-battery shutdown behavior changes need Rob's OK (power safety).
@@ -19,6 +20,8 @@ Home Assistant integration that displays Waveshare UPS HAT (B) data published by
 
 ## Standing rules that apply here
 - No secrets in git. Deploy via MyHACS approve policy.
+- All questions and approval requests must be cards (RULES.md #12). Every card ends with “Let’s Discuss.”
 
 ## Change log
 - 2026-12-05 — Masta-Rob — Initial DIRECTIVES.md for the HAT (B) remote integration.
+- 2026-12-10 — Rob — Ownership to Computa-Rob.
